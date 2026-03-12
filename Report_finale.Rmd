@@ -1,0 +1,554 @@
+---
+title: "Report finale Laboratorio di analisi dei dati AA. 2023/2024"
+author: "Tommaso Littler 0001122485"
+date: "2024-05-30"
+output: pdf_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE,
+                      fig.align = "center") 
+
+library(readr)
+library(knitr)
+library(ggplot2)
+library(tibble)
+library(kableExtra)
+library(RColorBrewer)
+library(dplyr)
+
+eta_quadro <- function(x, y){
+  mediey <- by(y, x, mean)
+  ny <- by(y, x, length)
+  dev_tra <- sum((mediey - mean(y))^2 * ny)
+  dev_y <- sum((y - mean(y))^2)
+  dev_tra/dev_y
+}
+
+chi_quadro <- function(tab){
+  tot_riga <- rowSums(tab)
+  tot_colnonna <- colSums(tab)
+  tot <- sum(tab)
+  tab_pred <- outer(tot_riga, tot_colnonna)/tot
+  sum((tab - tab_pred)^2/tab_pred)
+}
+
+t_tschuprow <- function(x1, x2){
+  tab <- table(x1, x2)
+  n <- sum(tab)
+  u <- nrow(tab)
+  v <- ncol(tab)
+  X2 <- chi_quadro(tab)
+  t_tschuprow <- sqrt(X2 / (n * sqrt((u - 1) * (v - 1))))
+  return(t_tschuprow)
+}
+```
+
+## Metadati
+
+- File di dati: [Global Ecological Footprint 2023.csv](https://www.kaggle.com/datasets/jainaru/global-ecological-footprint-2023)
+- Fonte dei dati: [Kaggle.com](https://www.kaggle.com/datasets)
+
+## Contesto e obiettivo
+
+Analisi descrittiva volta a rilevare le principali aree e i principali fattori coinvolti nel fenomeno
+dell'inquinamento globale e le differenze geo-politiche che portano alle diverse cause dell'impatto ambientale di un paese o una macroarea. In particolar modo si vuole indagare sul rapporto tra le emissioni di anidride carbonica e l'impatto ambientale delle coltivazioni e degli allevamenti con fattori come il PIL, la qualità della vita, l'area geografica e geo-politica e l'aspettativa di vita di un paese.
+
+## Selezione e organizzazione dei dati
+
+```{r,message=FALSE,warning=FALSE}
+dati<-read_csv("Global Ecological Footprint 2023.csv")
+dati<-dati[ ,c(1,2,4,5,6,7,8,9,10,12,15,22,24)]
+dati<-as.data.frame(dati)
+
+tot_countries<-nrow(dati)
+dati<-na.omit(dati)
+n<-nrow(dati)
+n
+exl_countries<-tot_countries-n
+exl_countries
+
+unusable_countries_perc<-round(exl_countries/tot_countries*100,1)
+unusable_countries_perc
+usable_countries_perc<-100-unusable_countries_perc
+```
+```{r,include=FALSE}
+colnames(dati)<-c("Country","Region","Life expectancy","HDI","Per capita GDP",
+                  "Income group","Population (millions)","Cropland Footprint",                      
+                  "Grazing Footprint","Carbon Footprint","Total Ecological Footprint",
+                  "Ecological Deficit or Reserve","Number of Countries required")
+
+```
+
+Il dataset originale contava 182 paesi; di questi 43 (il 23.6%) sono stati esclusi perchè presentavano dati mancanti.
+Questi erano per la maggior parte piccole isole o comunque paesi piccoli la cui assenza non influisce particolarmente
+sui risultati dell'analisi. I risultati dell'analisi saranno pertanto di interesse non per tutti i paesi del mondo ma soltanto per i paesi considerati. L'analisi sarà condotta su 139 osservazioni e 13 variabili.
+
+
+### Creazione di variabili categoriche
+
+Alcune variabili sono state ricategorizzate per poter analizzare meglio il fenomeno:
+
+* *Life expectancy*: l'aspettativa di vita media è stata, da variabile numerica, ricodificata come variabile categorica di 3 classi ordinate: `low` (fino a 69 anni), `medium` (da 70 anni fino a 74 anni) e `high` (oltre i 74 anni); questo è stato fatto dividendo l'aspettativa di vita globale in terzili.
+* *Ecological deficit or reserve*: Per riuscire ad analizzare meglio il fenomeno, la differenza tra l'impronta
+ecologica e la biocapacità di un paese è stata convertita dal suo valore puro presente nel dataset originale
+ad una variabile categorica a due fattori: **deficit** per i paesi in cui l'impronta ecologica supera la biocapacità,
+e avevano dunque un valore negativo; e **reserve** invece per i paesi con un valore positivo, ovvero con una 
+biocapacità maggiore. Quest'operazione non porta ad una perdita di informazioni in quanto l'entità della
+misura descritta da questa variabile è comunque visibile nella variabile *Number of Countries required*.
+* *Number of Countries required*: la variabile è stata arrotondata per rendere più comprensibili i valori.
+E' stato scelto di mantenere questa variabile e non *Number of Earths required* perchè mostra meglio quanto
+un paese stia gravando, al netto delle proprie risorse, sugli altri paesi.
+
+```{r,message=FALSE,warning=FALSE}
+dati$Region<-factor(dati$Region,
+                          levels=c("Middle East/Central Asia","Other Europe","Africa",
+                                   "South America","Asia-Pacific","EU-27",
+                                   "Central America/Caribbean","North America" ),
+                          labels=c("Middle East/Central Asia","Europe (non-EU)",
+                                   "Africa","South America","Pacific Asia","EU",
+                                   "Central America/Caribbean","North America"),
+                          ordered=FALSE)
+
+lifexp<-read_csv("Global Ecological Footprint 2023.csv")
+lifexp<-na.omit(lifexp$`Life Exectancy`)
+terzili<-quantile(lifexp,probs=c(0.33,0.66))
+dati$`Life expectancy`[dati$`Life expectancy`<=69]<-"low"
+dati$`Life expectancy`[dati$`Life expectancy`<=74]<-"medium"
+dati$`Life expectancy`[dati$`Life expectancy`<85]<-"high"
+dati$`Life expectancy`<-factor(dati$`Life expectancy`,
+                    levels=c("low","medium","high"),
+                    labels=c("low","medium","high"),
+                    ordered=TRUE)
+
+dati$`Per capita GDP`<- substring(dati$`Per capita GDP`,2)
+dati$`Per capita GDP`<- gsub(x=dati$`Per capita GDP`,pattern=",",replacement="")
+dati$`Per capita GDP`<- as.numeric(dati$`Per capita GDP`)
+
+dati$`Income group`<-factor(dati$`Income group`,
+                              levels=c("LI","LM","UM","HI"),
+                              labels=c("low income","lower-medium income",
+                                       "upper-medium income","high income"),
+                              ordered=TRUE)
+
+dati$`Ecological Deficit or Reserve`[dati$`Ecological Deficit or Reserve`>0]<-"Reserve"
+dati$`Ecological Deficit or Reserve`[dati$`Ecological Deficit or Reserve`<0]<-"Ecological deficit"
+dati$`Ecological Deficit or Reserve`<-factor(dati$`Ecological Deficit or Reserve`,
+                            levels=c("Reserve","Ecological deficit"))
+
+dati$`Number of Countries required`<-round(dati$`Number of Countries required`,1)
+```
+
+### Codebook
+
+```{r, fig.align='center', fig.width=8, fig.height=15, echo=FALSE}
+
+variables<-c("Country","Region","Life expectancy","HDI","Per capita GDP",
+                  "Income group","Population (millions)","Cropland Footprint",                      
+                  "Grazing Footprint","Carbon Footprint","Total Ecological Footprint",
+                  "Ecological Deficit or Reserve","Number of Countries required")
+
+variables_descr<-c("Nome del paese.","Area geografica del paese.","Classificazione per aspettativa di vita media.","Human Development Index: indice composito che misura l'aspettativa di vita, l'istruzione e il reddito
+pro capite.","PIL pro capite in USD.","Classificazione per fascia di
+                   reddito.","Popolazione in milioni.","Impronta ecologica delle attività agricole in gha
+                   per  persona.","Impronta ecologica dei terreni riservati al pascolo in gha per
+                   persona.","Impronta ecologica delle emissioni di carbonio in gha per
+                   persona.","Impronta ecologica totale dei consumi in gha per persona.","La differenza
+                   tra l'impronta ecologica totale e la biocapacità totale, che indica se il paese ha un deficit
+                   ecologico (valore negativo) o una riserva ecologica (valore positivo).","Il numero di paesi con la
+                   stessa biocapacità che sarebbero necessari se tutti vivessero come la persona media in quel
+                   paese.")
+
+type_of_var<-c("Categorica (unità statistiche).","Categorica (8 classi).","Categorica ordinabile (3 classi).",
+               "Numerica (indice tra 0 e 1).","Numerica.","Categorica ordinabile (4 classi).","Numerica.",
+              "Numerica.","Numerica.","Numerica.","Numerica.","Categorica (2 classi).","Numerica.")
+
+codebook <- tibble(variables,
+                   variables_descr,
+                   type_of_var)
+
+kable(codebook, col.names=c("nome colonna","descrizione e unità di misura","tipo di variabile"))|> 
+  kable_styling(font_size = 8) |> 
+  column_spec(column = 1, width = "4cm") |> 
+  column_spec(column = 2, width = "9cm") |> 
+  column_spec(column = 4, width = "3cm")
+```
+
+## Descrizione delle variabili qualitative
+
+#### Area geo-politica
+
+```{r,echo=FALSE}
+n_region <- sort(table(dati$Region), decreasing = TRUE)
+f_region <- round(n_region / sum(n_region) * 100, 1)
+kable(cbind("n" = n_region, "%" = f_region),
+      caption="Distribuzione dei paesi nelle aree geografiche.")
+
+colours<-brewer.pal("Accent",n=8)
+
+pie(n_region,
+    col=colours,
+    clockwise=TRUE,
+    init.angle=180,
+    main="Distribuzione paesi per aree geo-politiche.",
+    )
+```
+
+L'area con più paesi analizzati è l'Africa (41), che compone il 29.5% delle osservazioni totali, seguita dall'Europa di cui vengono analizzati 33 paesi tra membri UE (23 paesi) e non (10 paesi). Il 15.8% dei paesi analizzati appartengono all'Asia Orientale e il 13.7% si trovano in Medio Oriente o Asia Centrale. Infine delle Americhe vengono analizzati 24 paesi, di cui la metà si trovano nell'America Centrale o sono isole Caraibiche, 9 sono in Sudamerica e Canada,USA e Messico compongono i paesi analizzati dell'America del Nord.
+
+#### Aspettativa di vita
+
+```{r,echo=FALSE}
+tb_lifexp<-table(dati$Region,dati$`Life expectancy`)
+kable(tb_lifexp,
+      caption="Aspettativa di vita per area.")
+
+ggplot(data=dati, aes(x=Region, fill=`Life expectancy`)) +
+  geom_bar(position=position_dodge(preserve="single"), color="black") +
+  labs(x="Area Geo-politica", title="Aspettativa di vita", y="Frequenze assolute") +
+  scale_y_continuous(limits=c(0,40), breaks=c(0,5,10,20,30,40)) +
+    scale_x_discrete(breaks=c("Middle East/Central Asia","Europe (non-EU)",
+                              "Africa","South America","Pacific Asia","EU",
+                              "Central America/Caribbean","North America"),
+                     labels = c("Middle East","Europe",
+                                "Africa","S. America","Pacific Asia","EU",
+                                "C. America","N. America"))+
+  theme_minimal() +
+  scale_fill_manual(values=colours, name="Aspettativa di vita") +
+  theme(legend.position="bottom")
+```
+
+Dal grafico precedente si può notare come l'aspettativa di vita ha valori molto variabili in aree come il Medio Oriente e l'Asia Orientale, mentre aree come Sud America e Centro America hanno una variabilità più bassa, ma comunque alta. Aree invece come l'Europa, valido soprattutto per gli stati membri UE, e il Nord America hanno una variabilità molto bassa e hanno mediamente una aspettativa di vita alta; infatti nelle aree *EU* e *North America* non ci sono addirittura paesi con aspettativa di vita bassa. Invece, l'Africa ha sempre una variabilità bassissima, ma verso un'aspettativa di vita bassa.
+
+#### Fasce di reddito
+
+```{r,echo=FALSE}
+tb_inc<-table(dati$Region,dati$`Income group`)
+kable(tb_inc,
+      caption="Fasce di reddito.",
+      col.names = c("basso","medio-basso","medio-alto","alto"))
+ggplot(data=dati, aes(x=Region, fill=`Income group`)) +
+  geom_bar(position=position_dodge(preserve="single"), color="black") +
+  labs(title="Fascia di reddito per area", x="Area", y="Frequenze assolute") +
+  scale_y_continuous(limits=c(0,25), breaks=c(0,5,10,15,20,25)) +
+  scale_x_discrete(breaks=c("Middle East/Central Asia","Europe (non-EU)",
+                              "Africa","South America","Pacific Asia","EU",
+                              "Central America/Caribbean","North America"),
+                     labels = c("Middle East","Europe",
+                                "Africa","S. America","Pacific Asia","EU",
+                                "C. America","N. America"))+
+  theme_light() +
+  scale_fill_manual(values=colours, name="Fascia di Reddito") +
+  theme(legend.position="bottom")
+```
+
+Anche per le fasce di reddito si nota una variabilità molto alta nelle aree del Medio Oriente, dell'Asia Orientale e del Centro America mentre le aree a bassa variabilità si possono dividere in due gruppi:
+1. Africa e Sud America: con redditi bassi;
+2. Nord America ed Europa: con redditi principalmente alti, in cui addirittura non ci sono paesi nelle due fasce di reddito inferiori.
+
+```{r,echo=FALSE}
+D_or_F<- sort(table(dati$`Ecological Deficit or Reserve`), decreasing = TRUE)
+perc<- round(D_or_F/ sum(D_or_F) * 100, 1)
+kable(cbind("Paesi" =D_or_F, "%" =perc),
+      caption="Paesi in deficit di risorse o con riserva di risorse")
+```
+
+Quasi il 70% dei paesi analizzati ha un deficit ecologico, ovvero l'impatto ecologico totale supera la biocapacità del paese. I paesi che invece hanno una riserva ecologica sono 42.
+
+### Analisi univariata delle variabili quantitative
+
+#### Sintesi dell'impatto ambientale
+```{r,echo=FALSE}
+footprints<-c("Cropland Footprint","Grazing Footprint","Carbon Footprint",
+              "Total Ecological Footprint")
+
+mean <-colMeans(dati[ ,footprints])
+dev_std <- apply(dati[ ,footprints], 2, sd)
+median<- apply(dati[ ,footprints], 2, median)
+range_iq <- apply(dati[ ,footprints], 2, quantile, probs = c(0.25, 0.75))
+range_iq <- t(range_iq)
+range_iq <- apply(range_iq, 1,
+                  function(x) paste0("[", round(x[1], 1), ", ", round(x[2],1), "]"))
+minimi <- apply(dati[ ,footprints], 2, min)
+massimi <- apply(dati[ ,footprints], 2, max)
+tb<- data.frame("media" = mean,
+                        "dev. std." = dev_std,
+                        "mediana" = median,
+                        "IQR" = range_iq,
+                        "min" = minimi, 
+                        "max" = massimi)
+rownames(tb) <- c("Attività agricole","Terreni da pascolo","Emissioni di CO2","Totale")
+
+kable(tb, digits = 2,
+      caption="Impatto ambientale per settore. Misure in gha per persona")
+```
+```{r,include=FALSE}
+mean(dati$`Carbon Footprint`)/mean(dati$`Total Ecological Footprint`)*100
+
+#dati$Country[dati$`Cropland Footprint`==1.9]
+#dati$Country[dati$`Carbon Footprint`==11.6]
+```
+
+La tabella precedente mostra una sintesi delle statistiche descrittive dei dati sull'impatto ambientale.
+L'impronta ambientale media delle attività agricole è di 0.60 gha pro capite, e ha una deviazione standard di 0.35. Il paese che registra il valore più alto è la Danimarca con 1.9 gha pro capite.
+L'impronta ambientale dei terreni da pascolo è una misura abbastanza simmetrica, con una media di 0.28 e una mediana di 0.2. Lo stato con le maggiori emissioni di CO2 è il Qatar, con 11.6 gha pro capite. La media tra i paesi analizzati è di 1.61 gha pro capite. L'impronta ecologica totale media dei paesi presi in esame è di 3.18 gha pro capite, e la metà dei paesi ha un valore pro capite tra 1.2 e 4.3 gha. 
+
+#### Sintesi delle altre variabili quantitative
+
+Le altre variabili quantitative sono sintetizzate nella seguente tabella:
+
+```{r,echo=FALSE}
+descr<-c(4,5,7,13)
+
+mean <-colMeans(dati[ ,descr])
+dev_std <- apply(dati[ ,descr], 2, sd)
+median<- apply(dati[ ,descr], 2, median)
+range_iq <- apply(dati[ ,descr], 2, quantile, probs = c(0.25, 0.75))
+range_iq <- t(range_iq)
+range_iq <- apply(range_iq, 1,
+                  function(x) paste0("[", round(x[1], 1), ", ", round(x[2],1), "]"))
+minimi <- apply(dati[ ,descr], 2, min)
+massimi <- apply(dati[ ,descr], 2, max)
+tb<- data.frame("media" = mean,
+                        "dev. std." = dev_std,
+                        "mediana" = median,
+                        "IQR" = range_iq,
+                        "min" = minimi, 
+                        "max" = massimi)
+rownames(tb) <- c("HDI","PIL pro capite (USD)","Popolazione (milioni)","N° di paesi necessari")
+
+kable(tb, digits=2,
+      caption="Sintesi")
+```
+
+* L'indice di sviluppo umano ([HDI](https://hdr.undp.org/data-center/human-development-index#/indicies/HDI)) varia da 0 a 1. La distanza interquartile è piuttosto bassa, soprattutto nella sua parte destra e la coda della curva a sinistra è più lunga della coda di destra. Le misure di centralità media e mediana sono molto vicine, si può quindi dire di avere una distribuzione simmetrica.
+
+```{r,echo=FALSE,fig.cap="Con la linea continua è rappresentata la mediana, tratteggiati il I e III quartile.",fig.height=3.5,fig.width=5}
+ggplot(data=dati, aes(x=HDI)) +
+  geom_histogram(bins=20, color="black",fill="lightblue",na.rm=TRUE) +
+  labs(title="HDI", x="valore indice HDI", y="Frequenze assolute") +
+  scale_x_continuous(limits=c(0,1), breaks=seq(0,1,by=0.1)) +
+  scale_y_continuous(limits=c(0,20), breaks=c(0,5,10,15,20)) +
+  theme_classic() +
+  geom_vline(xintercept = median(dati$HDI), color="red", linetype="solid",show.legend = T) +
+  geom_vline(xintercept = quantile(dati$HDI,probs=0.25), color="red", linetype="twodash",show.legend = T) +
+  geom_vline(xintercept = quantile(dati$HDI,probs=0.75), color="red", linetype="twodash",show.legend = T)
+```
+
+* Il PIL pro capite è una misura che ha una variabilità molto alta. Il PIL pro capite medio è di circa 22000 USD, mentre quello del paese mediano è più basso con un valore di 14739 USD. Il range interquartile va da 5102.5 USD a 32041 USD.
+* La popolazione media dei paesi presi in esame è di 53.06 milioni di persone, mentre il paese centrale ha una popolazione di 10.3 milioni. La metà dei paesi analizzati ha una popolazione che va da 4.2 a 37.8 milioni di persone.
+* Il numero di paesi necessario al netto delle risorse di un paese ha una variabilità più bassa delle variabili precedenti. Si noti però come la media sia molto maggiore di 1, ad evidenza del problema indagato in questa analisi.
+Il paese con il valore massimo è Singapore, i cui consumi superano di oltre 55 volte la biocapacità.
+
+## Analisi dell'impatto ecologico
+
+L'impatto ecologico dei diversi paesi è codificato ne dataset come Impatto ecologico totale pro capite in [gha](https://it.wikipedia.org/wiki/Ettaro_globale) (ettari globali, unità di misura utilizzata per misurare la biocapacità). In particolare sono stati presi in esame gli impatti ecologici delle coltivazioni, degli allevamenti e delle emissioni carboniche e verranno messi a confronto con diversi fattori per studiarne il legame. 
+
+```{r,echo=FALSE}
+tab_4<-table(dati$`Life expectancy`,dati$`Ecological Deficit or Reserve`)
+tab4_low<-sum(dati$`Life expectancy`=="low")
+tab4_med<-sum(dati$`Life expectancy`=="medium")
+tab4_high<-sum(dati$`Life expectancy`=="high")
+tab4_1<-tab_4[1,]/tab4_low*100
+tab4_2<-tab_4[2,]/tab4_med*100
+tab4_3<-tab_4[3,]/tab4_high*100
+tab4<-rbind(tab4_1,tab4_2,tab4_3)
+rownames(tab4)<-c("bassa","media","alta")
+tab4<-round(tab4,1)
+kable(tab4,
+      caption="Rapporto tra aspettativa di vita e la differenza tra impronta ecologica e biocapacità.")
+```
+
+La tabella precedente mostra la relazione percentuale tra le diverse fasce di aspettativa di vita e i paesi in deficit o riserva ecologica. Tra i paesi con un'aspettativa di vita bassa il 43.6% ha una biocapacità maggiore della sua impronta ecologica mentre il resto è in deficit. La percentuale di paesi in deficit aumenta con il crescere del range di aspettativa di vita: infatti nel range intermedio i paesi in deficit ecologico sono il 75%, mentre nella fascia più alta di aspettativa di vita sono l'81.2%.
+
+```{r,echo=FALSE}
+tab_5<-table(dati$`Income group`,dati$`Ecological Deficit or Reserve`)
+tab5_r<-sum(tab_5[ ,1])
+tab5_d<-sum(tab_5[ ,2])
+tab5r<-round((tab_5[ ,1]/tab5_r)*100,1)
+tab5d<-round((tab_5[ ,2]/tab5_d)*100,1)
+tab5<-cbind(tab5r,tab5d)
+colnames(tab5)<-c("Reserve","Deficit")
+kable(tab5,
+      caption="Rapporto tra reddito e la differenza tra impronta ecologica e biocapacità. ")
+```
+
+Nella tabella precedente viene mostrato come  i paesi in Riserva o deficit ecologico siano divisi in percentuale per fasce di reddito. Tra i paesi con una biocapacità maggiore della propria impronta ecologica le tre fasce di reddito inferiori hanno tutte valori tra il 26% e il 29%, mentre quelli nella fascia di reddito più alta sono il 19%. Tra i paesi in deficit il 17.5% sono nella fascia a reddito basso, rispettivamente il 20.6% e il 28.9% nelle due fasce intermedie, e il 33% nella fascia più alta di reddito.
+
+### Impatto ecologico dell'attività agricola
+
+```{r,echo=FALSE}
+dati$Cropland_tot<-dati$`Cropland Footprint`*dati$`Population (millions)`
+
+mide<-sum(dati$Cropland_tot[dati$Region=="Middle East/Central Asia"])
+euro<-sum(dati$Cropland_tot[dati$Region=="Europe (non-EU)"])
+afr<-sum(dati$Cropland_tot[dati$Region=="Africa"])
+sa<-sum(dati$Cropland_tot[dati$Region=="South America"])
+pa<-sum(dati$Cropland_tot[dati$Region=="Pacific Asia"])
+eu<-sum(dati$Cropland_tot[dati$Region=="EU"])
+ca<-sum(dati$Cropland_tot[dati$Region=="Central America/Caribbean"])
+na<-sum(dati$Cropland_tot[dati$Region=="North America"])
+
+abs_v<-c(mide,euro,afr,sa,pa,eu,ca,na)
+n_countries<-table(dati$Region)
+avg<-round(abs_v/n_countries,2)
+tab<-cbind(abs_v,n_countries,avg)
+colnames(tab)<-c("Impatto totale","Paesi per area","media per paese")
+kable(tab,
+      caption="misure in gha (milioni).")
+```
+```{r}
+t_tschuprow(dati$Region,dati$Cropland_tot)
+```
+
+Dalla tabella precedente si nota che la macroarea geopolitica con l'impatto ecologico da attività agricole assoluto più alto è l'Asia Orientale, con un'impronta totale di 1539,51 milioni di gha. L'area il cui paese medio ha invece l'impronta ecologica maggiore è il Nord America, con una media per paese di 183,65 milioni di gha.
+Tra la macroarea geo-politica e l'impatto ambientale da attività agricole si verifica una connessione del 46.9% sulla massima possibile.
+
+```{r,echo=FALSE,fig.height=4,fig.width=6.5,warning=FALSE,message=FALSE}
+ggplot(data=dati, aes(y=`Cropland Footprint`, x=`Per capita GDP`)) +
+  geom_point(size=2, shape=20, color="black") +
+  geom_smooth(method=lm, se=FALSE, color="red", linetype="solid") +
+  labs(title="Relazione tra emissioni da attività agricola e PIL", y="Emissioni pro capite", x="PIL pro capite") +
+  theme_classic()
+mod_agr<-lm(dati$`Per capita GDP` ~ dati$`Cropland Footprint`)
+R2<-summary(mod_agr)$r.squared
+```
+```{r}
+R2
+```
+
+Il grafico mostra la variazione del PIL pro capite al variare dell' impronta ecologica pro capite da attività agricole di un paese. La pendenza della retta di regressione è positiva, dunque al crescere dell'impatto ambientale cresce anche il PIL pro capite di un paese.
+La variabilità dell'impatto pro capite da attività agricole spiega al 26% la variabilità del PIL pro capite.
+
+### Impatto ecologico degli allevamenti
+
+```{r,echo=FALSE}
+dati$Grazing_tot<-dati$`Grazing Footprint`*dati$`Population (millions)`
+mide2<-sum(dati$Grazing_tot[dati$Region=="Middle East/Central Asia"])
+euro2<-sum(dati$Grazing_tot[dati$Region=="Europe (non-EU)"])
+afr2<-sum(dati$Grazing_tot[dati$Region=="Africa"])
+sa2<-sum(dati$Grazing_tot[dati$Region=="South America"])
+pa2<-sum(dati$Grazing_tot[dati$Region=="Pacific Asia"])
+eu2<-sum(dati$Grazing_tot[dati$Region=="EU"])
+ca2<-sum(dati$Grazing_tot[dati$Region=="Central America/Caribbean"])
+na2<-sum(dati$Grazing_tot[dati$Region=="North America"])
+
+abs_v2<-c(mide2,euro2,afr2,sa2,pa2,eu2,ca2,na2)
+avg2<-round(abs_v2/n_countries,2)
+tab2<-cbind(abs_v2,n_countries,avg2)
+colnames(tab2)<-c("Impatto totale","Paesi per area","media per paese")
+kable(tab2,
+      caption="misure in milioni di gha.")
+```
+```{r}
+ t_tschuprow(dati$Region,dati$Grazing_tot)
+```
+
+La tabella precedente mostra il rapporto tra macroarea geo-politica e impronta ecologica dei terreni destinati all'allevamento. Qui l'area con l'impatto maggiore è il Sud America con 241.93 milioni di gha. L'area invece con l'impatto più basso, sia assoluto che per paese, è invece l'area dell'America centrale e Caraibica con rispettivamente 10.60 milioni di gha totali e 0.88 milioni di gha per paese. L'area con il paese medio con l'impatto più alto è il Nord America.
+C'è una connessione del 45,6% sulla connessione massima tra l'area geo-politica e l'impatto ecologico dei terreni destinati all'allevamento.
+
+```{r,echo=FALSE,fig.height=4,fig.width=4,message=FALSE,warning=FALSE}
+col_Set1<-brewer.pal("Set1",n=3)
+ggplot(data=dati, aes(x=`Grazing Footprint`, y=HDI, color=`Life expectancy`)) +
+  geom_point(size=2, shape=18) +
+  geom_smooth(method=lm, se=FALSE) +
+  labs(title="Relazione tra impatto allevamenti e HDI", x="gha pro capite", y="HDI") +
+  theme_classic() +
+  scale_color_manual(values=col_Set1, name="Aspettativa di vita") +
+  theme(legend.position="bottom")
+
+mod_g<-lm(dati$`Grazing Footprint`[dati$`Life expectancy`=="low"]~dati$HDI[dati$`Life expectancy`=="low"])
+b1_low<-coefficients(mod_g)[2]
+mod_h<-lm(dati$`Grazing Footprint`[dati$`Life expectancy`=="medium"]~dati$HDI[dati$`Life expectancy`=="medium"])
+b1_med<-coefficients(mod_h)[2]
+mod_i<-lm(dati$`Grazing Footprint`[dati$`Life expectancy`=="high"]~dati$HDI[dati$`Life expectancy`=="high"])
+b1_high<-coefficients(mod_i)[2]
+```
+```{r}
+t_tschuprow(dati$`Grazing Footprint`,dati$HDI)
+b1_low
+b1_med
+b1_high
+```
+
+Il grafico mostra la relazione tra l'impatto ecologico degli allevamenti e l'indice HDI, diviso per gruppo di aspettativa di vita. Nei paesi con aspettativa di vita bassa e aspettativa di vita media, la relazione tra le due grandezze è linearmente negativa; con una pendenza maggiormente negativa della retta per i paesi a bassa aspettativa di vita. Nei paesi ad alta aspettativa di vita invece al crescere dell'impatto ambientale degli allevamenti cresce anche l'indice HDI, dunque la retta di regressione ha pendenza positiva. Si può dunque concludere che nei paesi ad alta aspettativa di vita, un aumento delle emissioni dei terreni destinati ad allevamento fa sì che l'indice di sviluppo umano cresca, quindi cresca il benessere del paese; mentre nei paesi a media o bassa aspettativa di vita si avrà l'effetto opposto. La connessione tra impatto ambientale degli allevamenti e indice HDI è del 46%.
+
+### Impatto ecologico delle emissioni carboniche
+
+```{r,echo=FALSE}
+dati$Carbon_tot<-dati$`Carbon Footprint`*dati$`Population (millions)`
+mide3<-sum(dati$Carbon_tot[dati$Region=="Middle East/Central Asia"])
+euro3<-sum(dati$Carbon_tot[dati$Region=="Europe (non-EU)"])
+afr3<-sum(dati$Carbon_tot[dati$Region=="Africa"])
+sa3<-sum(dati$Carbon_tot[dati$Region=="South America"])
+pa3<-sum(dati$Carbon_tot[dati$Region=="Pacific Asia"])
+eu3<-sum(dati$Carbon_tot[dati$Region=="EU"])
+ca3<-sum(dati$Carbon_tot[dati$Region=="Central America/Caribbean"])
+na3<-sum(dati$Carbon_tot[dati$Region=="North America"])
+
+abs_v3<-c(mide3,euro3,afr3,sa3,pa3,eu3,ca3,na3)
+avg3<-round(abs_v3/n_countries,2)
+tab3<-cbind(abs_v3,n_countries,avg3)
+colnames(tab3)<-c("Impatto totale","Paesi per area","media per paese")
+kable(tab3,
+      caption="misure in gha (milioni).")
+```
+```{r}
+ t_tschuprow(dati$Region,dati$Carbon_tot)
+```
+
+Nella tabella viene mostrato il rapporto tra la macroarea geo-politica e l'impatto delle emissioni carboniche. L'area con l'impatto maggiore è l'Asia Pacifica con 6126.27 milioni di gha emessi; seguita dal Nord America con 1928.44 milioni di gha emessi e il cui paese medio emette 642.81 milioni di gha.
+Tra la macroarea geo-politica e l'impatto ecologico delle emissioni carboniche si ha una connessione del 47.8% sulla massima connessione possibile.
+
+```{r,echo=FALSE,message=FALSE,warning=FALSE,fig.height=4,fig.width=5}
+ggplot(data=dati,aes(y=`Carbon Footprint`, fill=`Income group`)) +
+  geom_boxplot() +
+  labs(title="Emissioni CO2 per fascia di reddito", x="", y="") +
+  scale_y_continuous(limits=c(0,5), breaks=seq(0,5,by=0.5)) +
+  theme_minimal() +
+  scale_fill_manual(values=colours, name="Fascia di reddito") +
+  theme(legend.position="right")
+```
+```{r}
+ t_tschuprow(dati$`Carbon Footprint`,dati$`Income group`)
+```
+
+In questo boxplot viene motrato come con il crescere del reddito crescano anche le emissioni carboniche pro capite di un paese. Tra la fascia di reddito e le emissioni carboniche si registra una connessione del 38.5%.
+
+```{r,echo=FALSE,message=FALSE,warning=FALSE,fig.height=4,fig.width=5}
+ggplot(data=dati, aes(x=`Carbon Footprint`, y=`Number of Countries required`)) +
+  geom_point(size=2, shape=20, color="black") +
+  geom_smooth(method=lm, se=FALSE, color="red", linetype="solid") +
+  labs(title="", x="Emissioni carboniche pro capite", y="Numero di paesi necessari") +
+  scale_y_continuous(limits=c(0,16), breaks=seq(0,16,by=2)) +
+  theme_minimal() 
+md<-lm(dati$`Carbon Footprint` ~ dati$`Number of Countries required`)
+b1_carbon<-coefficients(md)[2]
+```
+```{r}
+b1_carbon
+summary(md)$r.squared
+```
+
+Questo grafico mostra quanto l'impronta ecologica delle emissioni carboniche pro capite è responsabile del numero di paesi con pari biocapacità necessari a sostenere i consumi di un paese al netto della propria biocapacità. La retta di regressione ha una pendenza positiva. La variabilità delle emissioni carboniche spiega il 19.4% della variabilità del numero di paesi necessari per sostenere i consumi del paese.
+
+### Impatto ecologico totale in relazione alle emissioni carboniche
+
+```{r, echo=FALSE, fig.height=4,fig.width=6,warning=FALSE,message=FALSE}
+ggplot(data=dati, aes(x=`Carbon Footprint`, y=`Total Ecological Footprint`)) +
+  geom_point(size=1, shape=19, color="black") +
+  geom_smooth(method=lm, se=FALSE, color="red", linetype="solid") +
+  labs(title="", y="Impronta ecologica totale", x="Emissioni carboniche")+
+  theme_minimal() 
+
+mod<-lm(`Carbon Footprint` ~ `Total Ecological Footprint` , data = dati)
+b0<- mod$coefficients[1]
+b1<- mod$coefficients[2]
+```
+```{r}
+b1
+summary(mod)$r.squared
+```
+
+
+All' aumentare delle emissioni carboniche pro capite, aumenta in modo lineare l'impronta ecologica pro capite di un paese. La variabilità delle emissioni carboniche spiega l'83% della variabilità dell'impatto ecologico di un paese.
